@@ -279,6 +279,107 @@ class JournalTest < ApplicationSystemTestCase
     assert_text "Your entry has been posted."
   end
 
+  test "edit an entry from the list, and see what Dreamwidth saved" do
+    sign_in_via_browser
+    visit journal_dw_entries_path("example_journal")
+    click_link "Edit Monday thoughts"
+
+    assert_selector "h1", text: "Editing an entry in example_journal"
+    assert_field "Entry text", with: "Body of 1"
+    fill_in "Entry text", with: "Better words"
+    click_button "Save"
+
+    assert_text "Journal entry was edited."
+    assert_link "Edit this entry again"
+    entry = FakeDreamwidthClient.journals["example_journal"][:entries].sole
+    assert_equal [ "Monday thoughts", "Better words", "2026-10-06 21:34:00" ], [ entry.subject, entry.body, entry.datetime ]
+    assert_empty journal_draft_keys
+  end
+
+  test "looking at an entry without changing it keeps no draft" do
+    sign_in_via_browser
+    visit journal_dw_edit_entry_path("example_journal", 1)
+    assert_selector "h1", text: "Editing an entry"
+
+    click_link "Back to example_journal's entries"
+
+    assert_selector "h1", text: "example_journal's entries"
+    assert_empty journal_draft_keys
+  end
+
+  test "an unfinished edit is kept as its own draft, apart from Write's" do
+    sign_in_via_browser
+    visit journal_dw_edit_entry_path("example_journal", 1)
+    assert_selector "h1", text: "Editing an entry"
+    fill_in "Entry text", with: "Half-changed"
+    click_link "Back to example_journal's entries"
+    assert_selector "h1", text: "example_journal's entries"
+
+    click_link "Post an entry"
+    assert_selector "h1", text: "Post an entry"
+    assert_no_text "You have an unsent draft"
+
+    visit journal_dw_edit_entry_path("example_journal", 1)
+    assert_text "You have an unsent draft from"
+    assert_field "Entry text", with: "Body of 1"
+    click_button "Restore it"
+    assert_field "Entry text", with: "Half-changed"
+  end
+
+  test "leaving after a failed save keeps the changes as a draft" do
+    sign_in_via_browser
+    visit journal_dw_edit_entry_path("example_journal", 1)
+    assert_selector "h1", text: "Editing an entry"
+    fill_in "Entry text", with: "Not saved yet"
+    FakeDreamwidthClient.fail_posts_with(Dreamwidth::Client::Unavailable)
+    click_button "Save"
+    assert_text "nothing was saved"
+    assert_no_text "You have an unsent draft"
+
+    click_link "Back to example_journal's entries"
+    assert_selector "h1", text: "example_journal's entries"
+    visit journal_dw_edit_entry_path("example_journal", 1)
+
+    click_button "Restore it"
+    assert_field "Entry text", with: "Not saved yet"
+  end
+
+  test "the button and who can see it follow Post to" do
+    journal_dreamwidth_connections(:one_main).remember_community!("a_community")
+    sign_in_via_browser
+    visit journal_dw_new_entry_path("example_journal")
+    assert_selector "h1", text: "Post an entry"
+    assert_no_field "Community"
+
+    select "a_community", from: "Post to"
+    assert_button "Post to: a_community"
+    assert_select "Show this entry to", options: [ "Everyone (Public)", "Members", "Administrators" ]
+
+    select "Another community", from: "Post to"
+    fill_in "Community", with: "new_place"
+    assert_button "Post to: new_place"
+
+    select "example_journal", from: "Post to"
+    assert_no_field "Community"
+    assert_button "Post to: example_journal"
+    assert_select "Show this entry to", options: [ "Everyone (Public)", "Access List", "Private (Just You)" ]
+  end
+
+  test "a community name typed and then decided against doesn't get in the way" do
+    sign_in_via_browser
+    visit journal_dw_new_entry_path("example_journal")
+    assert_selector "h1", text: "Post an entry"
+    select "Another community", from: "Post to"
+    fill_in "Community", with: "new_place"
+    select "example_journal", from: "Post to"
+    fill_in "Entry text", with: "Just for here"
+
+    click_button "Post to: example_journal"
+
+    assert_selector "h1", text: "Entry in example_journal"
+    assert_text "only you can see it"
+  end
+
   test "choosing an icon shows it straight away" do
     FakeDreamwidthClient.journals["example_journal"][:icons] = [ dreamwidth_icon(id: 8, keywords: "bass") ]
     sign_in_via_browser

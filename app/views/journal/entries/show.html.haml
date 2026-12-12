@@ -1,16 +1,16 @@
 - subject = @entry&.subject.presence
-- journal_page(subject ? "#{subject} — #{@connection.username}" : "Entry in #{@connection.username}")
+- journal_page(subject ? "#{subject} — #{entry_journal}" : "Entry in #{entry_journal}")
 
 = render "journal/entries/problem", problem: @problem, message: nil, form: nil
 
 .card
   .card__header
-    %h1 Entry in #{@connection.username}
+    %h1 Entry in #{entry_journal}
   = render "journal/shared/clear_draft"
 
   - if @entry
     -# Read back from Dreamwidth, so this is what it actually saved.
-    %p= dreamwidth_entry_visibility(@entry.security)
+    %p= dreamwidth_entry_visibility(@entry.security, community: @community.present?, filter_names: @filter_names)
     %p
       The entry was posted with the following subject:
       %strong= subject || "(no subject)"
@@ -20,8 +20,10 @@
     - if @entry&.url.present?
       %li
         = dreamwidth_link_to(@entry.url) { "View this entry on Dreamwidth" }
+    - if @entry&.body
+      %li= link_to (flash[:journal_entry_edited] ? "Edit this entry again" : "Edit this entry"), journal_dw_edit_entry_path(@connection, @entry.id, community: @community)
     %li
-      = dreamwidth_link_to(dreamwidth_journal_url(@connection.username)) { "View #{@connection.username}'s journal on Dreamwidth" }
+      = dreamwidth_link_to(dreamwidth_journal_url(entry_journal)) { @community ? "View #{@community} on Dreamwidth" : "View #{@connection.username}'s journal on Dreamwidth" }
     %li= link_to "Post another entry", journal_dw_new_entry_path(@connection)
 
   %p= link_to "Back to #{@connection.username}'s entries", journal_dw_entries_path(@connection), class: "btn btn--secondary"

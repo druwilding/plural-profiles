@@ -10,6 +10,24 @@ Minitest::Reporters.use!(
   Minitest.backtrace_filter
 )
 
+# Capybara clears cookies and localStorage between tests by asking Chrome to
+# clear every origin ("*"), which Chrome 158 and later refuse. Without this,
+# each test errors as it finishes and leaves its drafts for the next one. So
+# clear the origins our tests visit, by name. Capybara has a fix that isn't
+# released yet (teamcapybara/capybara#2865); drop this once it is.
+module ClearStorageByOrigin
+  HOSTS = %w[127.0.0.1 localhost lvh.me chat.lvh.me].freeze
+
+  def execute_cdp(command, **params)
+    return super unless command == "Storage.clearDataForOrigin" && params[:origin] == "*"
+
+    super("Network.clearBrowserCookies")
+    port = Capybara.current_session.server&.port
+    HOSTS.each { |host| super(command, **params, origin: "http://#{host}:#{port}") } if port
+  end
+end
+Capybara::Selenium::Driver::ChromeDriver.prepend(ClearStorageByOrigin)
+
 class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   browser = ENV["HEADLESS"] == "false" ? :chrome : :headless_chrome
 

@@ -227,18 +227,18 @@ class ApplicationHelperTest < ActionView::TestCase
   end
 
   test "hint text is HTML-escaped in attributes" do
-    # The sanitiser (Nokogiri) decode/re-serialises attribute values:
-    # & → &amp; and " → &quot; are preserved; < and > become literal characters
-    # (still safe — CSS content: attr() treats them as plain text, not markup).
+    # Checked as a browser reads it: whether < is written as &lt; inside an
+    # attribute depends on the platform's parser library, and both are safe.
     text = '||secret||[<b> & "quotes"]'
-    result = formatted_description(text)
-    assert_includes result, 'data-spoiler-hint="<b> &amp; &quot;quotes&quot;"'
+    spoiler = Nokogiri::HTML5.fragment(formatted_description(text)).at_css(".spoiler")
+    assert_equal '<b> & "quotes"', spoiler["data-spoiler-hint"]
+    assert_nil spoiler.at_css("b")
   end
 
   test "hint with special chars appears correctly in aria-label" do
     text = '||secret||[<b> & "quotes"]'
-    result = formatted_description(text)
-    assert_includes result, 'aria-label="Hidden content: <b> &amp; &quot;quotes&quot;, click to reveal"'
+    spoiler = Nokogiri::HTML5.fragment(formatted_description(text)).at_css(".spoiler")
+    assert_equal 'Hidden content: <b> & "quotes", click to reveal', spoiler["aria-label"]
   end
 
   test "hint does not leak into visible spoiler content" do

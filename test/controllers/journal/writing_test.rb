@@ -7,8 +7,9 @@ class Journal::WritingTest < ActionDispatch::IntegrationTest
     sign_in_as users(:one)
     @connection = journal_dreamwidth_connections(:one_main)
     FakeDreamwidthClient.add_journal("example_journal", api_key: "fakeKeyOneMain0001",
-      icons: [ dreamwidth_icon(id: 8, keywords: [ "bass", "Music" ]), dreamwidth_icon(id: 9, keywords: "apple") ],
-      entries: [ dreamwidth_entry(id: 1, icon_keyword: "(default)", icon_url: "https://v2.dreamwidth.org/7/1") ])
+      icons: [ dreamwidth_icon(id: 8, keywords: [ "bass", "Music" ]), dreamwidth_icon(id: 9, keywords: "apple"),
+        dreamwidth_icon(id: 7, keywords: "me", default: true) ],
+      entries: [ dreamwidth_entry(id: 1) ])
   end
 
   def post_entry(**fields)
@@ -41,14 +42,14 @@ class Journal::WritingTest < ActionDispatch::IntegrationTest
     get journal_dw_new_entry_path(@connection)
 
     assert_select ".card", 1
-    assert_equal [ "Post to", "Icon", "Subject", "Entry text", "Tags", "Show this entry to" ],
+    assert_equal [ "Post to", "Community", "Icon", "Subject", "Entry text", "Tags", "Show this entry to" ],
       css_select(".card label:not(.visually-hidden)").map { |label| label.text.strip }
   end
 
   test "icons are listed by keyword, (default) first, each with its image" do
     get journal_dw_new_entry_path(@connection)
 
-    assert_equal [ "(default)", "apple", "bass", "Music" ], css_select("select#entry_icon option").map(&:text)
+    assert_equal [ "(default)", "apple", "bass", "me", "Music" ], css_select("select#entry_icon option").map(&:text)
     assert_select "select#entry_icon option[value='bass'][data-url='https://v2.dreamwidth.org/8/1']"
   end
 
@@ -69,24 +70,79 @@ class Journal::WritingTest < ActionDispatch::IntegrationTest
     assert_equal [ "</script><b>x" ], JSON.parse(list.text)
   end
 
-  test "the default icon's image comes from the newest entry posted with (default)" do
+  test "the default icon's image is shown to start with" do
     get journal_dw_new_entry_path(@connection)
 
     assert_select "img.journal-details__icon-image[src='https://v2.dreamwidth.org/7/1']"
   end
 
-  test "Post to offers only the journal for now, and says communities will come" do
+  test "Post to offers the journal, communities posted to before, and another" do
+    @connection.remember_community!("a_community")
     get journal_dw_new_entry_path(@connection)
 
-    assert_equal [ "example_journal" ], css_select("select#entry_post_to option").map(&:text)
-    assert_select "select#entry_post_to:not([name])"
-    assert_select "#post-to-hint", /communities will come later/
+    assert_equal [ "example_journal", "a_community", "Another community" ], css_select("select#entry_post_to option").map(&:text)
+    assert_select ".journal-details__community[hidden] input#entry_other_community"
   end
 
-  test "in private-only mode, Show this entry to offers only private" do
+  test "Show this entry to offers each level, starting at private" do
     get journal_dw_new_entry_path(@connection)
 
-    assert_equal [ "Private (Just You)" ], css_select("select#entry_security option").map(&:text)
+    assert_equal [ "Everyone (Public)", "Access List", "Private (Just You)" ], css_select("select#entry_security option").map(&:text)
+    assert_select "select#entry_security option[selected][value='private']"
+  end
+
+  test "posting to a community sends it there, remembers it, and shows the entry there" do
+    FakeDreamwidthClient.add_community("a_community", members: [ "example_journal" ])
+    post_entry(post_to: "+", other_community: "A-Community", security: "access")
+
+    entry = FakeDreamwidthClient.communities["a_community"][:entries].sole
+    assert_redirected_to journal_dw_entry_path(@connection, entry.id, community: "a_community")
+    assert_equal [ "a_community" ], @connection.reload.communities
+    follow_redirect!
+    assert_select "h1", "Entry in a_community"
+    assert_select "p", /visible to community members/
+  end
+
+  test "a community that won't take the post says so, and doesn't count against the key" do
+    FakeDreamwidthClient.add_community("a_community")
+    post_entry(post_to: "+", other_community: "a_community")
+
+    assert_response :unprocessable_entity
+    assert_select "#entry-problem", /doesn't let example_journal post in\s+a_community/
+    assert_select "input[name='entry[other_community]'][value='a_community']"
+    assert_select "textarea[name='entry[body]']", "Some <b>text</b>\n\nand more"
+    assert_not @connection.reload.failed?
+    assert_empty @connection.communities
+  end
+
+  test "a community that doesn't exist says so" do
+    post_entry(post_to: "+", other_community: "no_such_place")
+
+    assert_response :unprocessable_entity
+    assert_select "#entry-problem", /doesn't have a community called\s+no_such_place/
+  end
+
+  test "a community typed but not chosen posts nothing" do
+    post_entry(other_community: "a_community")
+
+    assert_response :unprocessable_entity
+    assert_nil posted
+    assert_select "#entry-problem", /You typed a community name/
+  end
+
+  test "for a community, private is called what it is there: its administrators" do
+    @connection.remember_community!("a_community")
+    post_entry(post_to: "a_community", body: "")
+
+    assert_equal [ "Everyone (Public)", "Members", "Administrators" ], css_select("select#entry_security option").map(&:text)
+    assert_select "input[type=submit][value='Post to: a_community']"
+  end
+
+  test "a chosen icon stays chosen when the icons can't be listed" do
+    FakeDreamwidthClient.fail_with(Dreamwidth::Client::Unavailable)
+    post_entry(icon: "bass")
+
+    assert_select "select#entry_icon option[selected][value='bass']"
   end
 
   test "the date fields start at now, in the person's time zone" do
@@ -155,6 +211,7 @@ class Journal::WritingTest < ActionDispatch::IntegrationTest
   end
 
   test "posting counts as Dreamwidth accepting the key" do
+    @connection.update!(verified_at: Time.zone.local(2026, 10, 7))
     travel_to(Time.zone.local(2026, 10, 8, 18, 51)) { post_entry }
 
     assert_equal Time.zone.local(2026, 10, 8, 18, 51), @connection.reload.verified_at
@@ -221,9 +278,8 @@ class Journal::WritingTest < ActionDispatch::IntegrationTest
     assert_select "textarea[name='entry[body]']", "Some <b>text</b>\n\nand more"
   end
 
-  test "security other than private is refused in private-only mode" do
-    skip "private-only mode is off" unless Journal::PRIVATE_ONLY
-    post_entry(security: "public")
+  test "custom security is refused: Dreamwidth can't take it yet" do
+    post_entry(security: "custom")
 
     assert_response :unprocessable_entity
     assert_nil posted

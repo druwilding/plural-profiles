@@ -93,16 +93,23 @@ module Dreamwidth
       get(journal_path("entries"), query).map { |entry| Entry.from_api(entry) }
     end
 
-    def entry(id)
-      Entry.from_api(get(journal_path("entries", id)))
+    # journal is for an entry in a community, rather than this journal.
+    def entry(id, journal: username)
+      Entry.from_api(get(journal_path("entries", id, journal: journal)))
     end
 
     # attrs as the API takes them: text, subject, security, tags (a list),
     # icon (a keyword) and datetime ("YYYY-MM-DD hh:mm"). Anything left out
-    # gets Dreamwidth's default.
-    def create_entry(attrs)
-      response = post(journal_path("entries"), attrs)
-      Posted.new(id: response["entry_id"], url: response["url"], message: response["message"])
+    # gets Dreamwidth's default. journal is a community to post to, with this
+    # same key; Forbidden then means they can't post there, not a bad key.
+    def create_entry(attrs, journal: username)
+      posted_from post(journal_path("entries", journal: journal), attrs)
+    end
+
+    # The same attrs. Anything left out keeps its current value, so only send
+    # what was on the page. Dreamwidth edits with POST, not PATCH.
+    def update_entry(id, attrs, journal: username)
+      posted_from post(journal_path("entries", id, journal: journal), attrs)
     end
 
     # The icons a journal can post with. Not journal_path: icons belong to
@@ -120,8 +127,12 @@ module Dreamwidth
 
     private
 
-    def journal_path(*segments)
-      [ "journals", username, *segments ].map { |segment| ERB::Util.url_encode(segment.to_s) }.join("/")
+    def posted_from(response)
+      Posted.new(id: response["entry_id"], url: response["url"], message: response["message"])
+    end
+
+    def journal_path(*segments, journal: username)
+      [ "journals", journal, *segments ].map { |segment| ERB::Util.url_encode(segment.to_s) }.join("/")
     end
 
     def get(path, query = {})
@@ -180,8 +191,9 @@ module Dreamwidth
       raise Unavailable, "Dreamwidth sent something that wasn't JSON"
     end
 
+    # Dreamwidth's reason is usually text, but can be a list of them.
     def error_message(response)
-      JSON.parse(response.body.to_s)["error"].presence || "Dreamwidth answered #{response.code}"
+      Array(JSON.parse(response.body.to_s)["error"]).join(" ").presence || "Dreamwidth answered #{response.code}"
     rescue JSON::ParserError, TypeError
       "Dreamwidth answered #{response.code}"
     end

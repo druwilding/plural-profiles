@@ -71,7 +71,7 @@ Journal::DreamwidthConnection   (table: journal_dreamwidth_connections)
 
 **When a key stops working.** If someone revokes their key on Dreamwidth, calls start getting 401s. The client reports this as a rejected key, and the controller sets `failed_at`. Every page for that journal then says plainly that Dreamwidth stopped accepting the key, and links to Manage. There they can replace the key (which clears `failed_at` and sets `verified_at`) or disconnect it and add it again. A later successful call also clears `failed_at`.
 
-**Remembering communities.** Dreamwidth's API can post to a community with your own key, but it can't list which communities you're allowed to post to. So the Write page's "Post to" field offers the communities this connection has successfully posted to before, plus a way to type a new one. A community is added to `communities` (normalised like usernames) after its first successful post, and can be removed from the Manage page.
+**Remembering communities.** Dreamwidth's API can post to a community with your own key, but it can't list which communities you're allowed to post to. So the Write page's "Post to" field offers the communities this connection has successfully posted to before, plus a way to type a new one. To post somewhere new, choose "Another community" and type its name. A community is added to `communities` (normalised like usernames) after its first successful post, and can be removed from the Manage page.
 
 `User has_many :dreamwidth_connections, class_name: "Journal::DreamwidthConnection", dependent: :destroy`.
 
@@ -99,14 +99,15 @@ Journal::DreamwidthConnection   (table: journal_dreamwidth_connections)
 A plain Ruby class in `app/services/dreamwidth/client.rb`, so it autoloads. It's the first file in `app/services/`. It knows nothing about controllers or plural-profiles models, so the future importer can reuse it as is.
 
 - Built with `Dreamwidth::Client.new(username:, api_key:)`.
-- Methods: `entries(count:, offset:, security: nil)`, `entry(id)`, `create_entry(attrs)`, `update_entry(id, attrs)`, `tags`, `icons`, `access_lists`, `verify!`. Each returns plain Ruby hashes or small value objects, never raw JSON.
+- Methods: `entries(count:, offset:, security: nil)`, `entry(id, journal:)`, `create_entry(attrs, journal:)`, `update_entry(id, attrs, journal:)`, `tags`, `icons`, `access_lists`, `verify!`. Each returns plain Ruby hashes or small value objects, never raw JSON.
 - **What the API actually does** (checked in Phase 0; see "Phase 0 findings" below):
   - Entry IDs are Dreamwidth's public `ditemid`, the number in `/29492.html`. One ID works for list, read, edit and the "View on Dreamwidth" link.
-  - Editing is `POST /journals/{u}/entries/{id}`, not `PATCH`. Once #3693 is live, fields left out of an edit keep their current values, `text` is optional, and `datetime` is honoured.
+  - Editing is `POST /journals/{u}/entries/{id}`, not `PATCH`. Fields left out of an edit keep their current values, `text` is optional, and `datetime` is honoured.
   - Tags go in as a JSON array and come back as one.
   - `datetime` comes back as `"YYYY-MM-DD HH:MM:SS"` in the journal's own time, with no time zone.
   - Creating accepts an `icon` keyword and a `datetime` (`"YYYY-MM-DD hh:mm"`), and both are applied. Icons come from `GET /users/{u}/icons`, each with `keywords`, `url`, `picid` and `comment`.
   - Posting to a community is the same create call with the community's name in the path, using your own key.
+  - Reading a custom-filtered entry gives its filters' ids in `custom_groups`.
   - **Security can't be `custom` yet**: the API rejects it. See "Upstream fixes".
   - New entries have no format field, so Dreamwidth uses its default, "casual HTML" (HTML tags allowed, blank lines become paragraphs). That's v1's format. Rich text can come later, perhaps across the whole site.
 - **Uses `Net::HTTP` from the standard library, with no new gem.** Nothing in the app makes outbound HTTP calls today, and four endpoints don't justify Faraday.
@@ -149,7 +150,7 @@ The `dw/` prefix leaves room for native journal pages to sit beside these later,
 | Journals            | `GET /journal`                                                                                                | The landing page, headed "Your journals": a tile per connected Dreamwidth account (pp's profile grid and cards), each showing its icon and name and linking to its Entries page, with a **Manage** button, plus **Connect another Dreamwidth account**. The icon is the default if we can tell (see "Icon"), otherwise the first icon; each loads into its tile after the page (a lazy Turbo frame, cached for an hour), so a slow Dreamwidth never holds the page up. It always opens with two short paragraphs saying what this is and that only the encrypted API keys are stored; with no connections, it links straight to Connect. With exactly one, it still shows the list rather than redirecting, so the page stays the same whether you have one journal or six. |
 | Connect             | `GET /journal/connect`, `POST /journal/connect`                                                               | Dreamwidth username and API key, with a link to get the key (see "Connecting a journal" below). Saving checks the key with Dreamwidth before storing it. It isn't under `dw/`, so a Dreamwidth user called `new` can't clash with it.                                                                                                                          |
 | Manage a connection | `GET/PATCH /journal/dw/:dreamwidth_username/connection`, `DELETE` the same                                    | Shows that the connection exists (last four characters of the key, when it was last verified, and when Dreamwidth stopped accepting it if `failed_at` is set). It lets you replace the key, or disconnect, with a note that you can also revoke the key on Dreamwidth. Reached from the Manage button on each journal's tile, and leads back to Your journals.                                                                                         |
-| Entries             | `GET /journal/dw/:dreamwidth_username`                                                                        | Headed like a profile: the journal's icon (default, else first, cached for an hour, shared with its tile), then "*username*'s entries", then the link to the journal on Dreamwidth. Then that journal's recent entries, newest first. Each shows its subject ("(no subject)" if blank), date, security level, an **Edit** link and a **View on Dreamwidth** link. A **Post an entry** button sits at the top, with **Back to your journals** beside it. "< Older entries" (left) and "Newer entries >" (right) page through using `offset`, 10 at a time. Dreamwidth doesn't say how many entries there are, so there are no page numbers. In private-only mode, it lists private entries only.         |
+| Entries             | `GET /journal/dw/:dreamwidth_username`                                                                        | Headed like a profile: the journal's icon (default, else first, cached for an hour, shared with its tile), then "*username*'s entries", then the link to the journal on Dreamwidth. Then that journal's recent entries, newest first. Each shows its subject ("(no subject)" if blank), date, security level, an **Edit** link and a **View on Dreamwidth** link. A **Post an entry** button sits at the top, with **Back to your journals** beside it. "< Older entries" (left) and "Newer entries >" (right) page through using `offset`, 10 at a time. Dreamwidth doesn't say how many entries there are, so there are no page numbers. |
 | Write               | `GET /journal/dw/:dreamwidth_username/entries/new`, `POST /journal/dw/:dreamwidth_username`                   | Laid out as in "The Write page" below: icon, post as, post to, date and time, subject, entry text, tags, "Show this entry to" with custom filters, and the "Post to: *username*" button. After posting, it goes to that entry's page (below).                                                                                                                  |
 | Entry               | `GET /journal/dw/:dreamwidth_username/entries/:id`                                                            | Where Write and Edit land: "Your entry has been posted." or "Journal entry was edited." (from the flash), who can see it, its subject, and what to do next. See "After posting or saving".                                                                                                                                                                     |
 | Edit                | `GET /journal/dw/:dreamwidth_username/entries/:id/edit`, `PATCH /journal/dw/:dreamwidth_username/entries/:id` | The same form, filled with the entry's current values, as in "The Edit page" below. Our route is `PATCH`; the client sends Dreamwidth a `POST`. After saving, it goes to that entry's page. See "Editing mustn't quietly change what isn't shown".                                                                                                             |
@@ -190,7 +191,7 @@ On any failure the form keeps the username, and empties the key field so the nex
 - **A short "Your journals" `nav` on the Manage page** lists each connected account as a link to its Entries page. The current one is marked with `aria-current="page"`, which also has a visible style. It's an ordinary list of links (no dropdown, no JavaScript), so it works the same everywhere. (It was on every journal page at first. Once Your journals had tiles, and every page a way back to them, the Entries page didn't need it.)
 - **The entry page after posting names the journal too**, with a link to it, as confirmation.
 
-**Linking to a journal.** Wherever a journal is named (Poster, the entry page, "Your journals"), it's shown the way Dreamwidth shows it: Dreamwidth's small "userhead" icon (a person, or a globe for a community: our own copies in `app/assets/images/dreamwidth/`, from the Silk icon set under CC BY 2.5 and credited in the README, rather than hotlinked from Dreamwidth), then the username in bold, linking to the journal on Dreamwidth. The people this is for asked for this; it replaces the link to their journal in Dreamwidth's header, which they liked. Journal addresses use hyphens where usernames have underscores (`foo_bar` → `https://foo-bar.dreamwidth.org/`). One helper builds it. Once we can tell which icon is the default (see "Upstream fixes"), the journal's default icon can sit beside it too. Like every link to Dreamwidth, it opens in a new tab, since it leaves Plural Profiles: marked with ↗ (as the site's other new-tab links are) and "(opens in a new tab)" for screen readers. Dreamwidth itself isn't a problem for the people using this (only its new posting page is), so linking out to read entries there is fine.
+**Linking to a journal.** Wherever a journal is named (Poster, the entry page, "Your journals"), it's shown the way Dreamwidth shows it: Dreamwidth's small "userhead" icon (a person, or a globe for a community: our own copies in `app/assets/images/dreamwidth/`, from the Silk icon set under CC BY 2.5 and credited in the README, rather than hotlinked from Dreamwidth), then the username in bold, linking to the journal on Dreamwidth. The people this is for asked for this; it replaces the link to their journal in Dreamwidth's header, which they liked. Journal addresses use hyphens where usernames have underscores (`foo_bar` → `https://foo-bar.dreamwidth.org/`). One helper builds it. The journal's default icon could sit beside it too. Like every link to Dreamwidth, it opens in a new tab, since it leaves Plural Profiles: marked with ↗ (as the site's other new-tab links are) and "(opens in a new tab)" for screen readers. Dreamwidth itself isn't a problem for the people using this (only its new posting page is), so linking out to read entries there is fine.
 
 **Not in v1.** The people this is for said they're fine without these from Dreamwidth's pages:
 
@@ -222,8 +223,14 @@ The people this is for sent screenshots of Dreamwidth's posting page, and told u
 - **Labels use Dreamwidth's wording, without its colons** (pp's labels don't have them): "Post as", "Post to", "Date", "Icon", "Subject", "Entry text", "Tags", "Show this entry to". The dropdown options are "Everyone (Public)", "Access List", "Private (Just You)" and "Custom Filter", sent as `public`, `access`, `private` and `custom`.
 - **The entry text is a large `textarea` in the site's usual font**, the same as plural-profiles' description boxes (which moved from monospace to the default font a while ago, without complaint). About 25 lines tall, sized in `rem` so it grows with text size, and resizable vertically. Dreamwidth's is monospace; we can switch if they'd prefer it.
 - **Date fields are always visible**, rather than behind an "Edit Date" link (the people using it suggested this). They reuse the existing `shared/_datetime_picker` partial, which already matches Dreamwidth's: month, day, year, hour : minute, "(24 hour time)", with visually hidden labels, and no JavaScript needed. They're filled in with now, in the person's time zone. **If they're not changed, `datetime` is sent as the moment of posting, in the person's time zone**, so a page left open for an hour still posts at the right time. (Left out, Dreamwidth dates the entry in UTC, not the journal's time.) A hidden field holds the original value to compare against.
-- **Icon:** a dropdown of icon keywords, "(default)" first. The image at top left shows the chosen icon. Without JavaScript it shows the icon last submitted (or the default); with JavaScript it updates as the choice changes. Images load straight from Dreamwidth (`url` from the icons list). Which icon is the default isn't in the API yet (see "Upstream fixes"); until it is, we take it from the newest entry Dreamwidth reports with `icon_keyword` "(default)", and show no image if there isn't one.
-- **Custom filters:**
+- **Icon:** a dropdown of icon keywords, "(default)" first. The image at top left shows the chosen icon. Without JavaScript it shows the icon last submitted (or the default); with JavaScript it updates as the choice changes. Images load straight from Dreamwidth (`url` from the icons list). The default icon is the one the list marks `default`. A chosen keyword that's no longer in the list stays as an option, so saving an edit can't quietly change it to the default.
+- **Security starts at "Private (Just You)"**, so nothing is shown to anyone by accident.
+- **Post to:** the journal, the communities posted to before, and "Another community", which shows a "Community" field to type its name. The button names wherever it's going.
+  - **In a community, the levels mean different people:** Dreamwidth's `access` is its members, and `private` is **all its administrators**, not just you. So "Show this entry to" says "Members" and "Administrators" when a community is chosen.
+  - **Without JavaScript**, the "Community" field always shows, a hint explains what the levels mean in a community, and the button keeps naming the journal until the page comes back. A community typed but not chosen in "Post to" posts nothing and says so: we never guess.
+  - **If Dreamwidth says no (403)**, it means this journal can't post there. It says nothing about the key, so it isn't recorded as a failed key.
+  - A community entry's page and Edit page have `?community=its_name`, since entry numbers belong to the journal they're in.
+- **Custom filters** (Phase 4; `custom_groups` in Dreamwidth's open fix, #3843):
   - **Essential.** Almost all their entries use them. Write can be built without them, but people can't start using it until Dreamwidth accepts custom security (#3688).
   - **More than one can be ticked**; the entry is shown to anyone in any ticked filter. Sent as a list of filter ids (from `accesslists`).
   - **Without JavaScript, the list is always visible.** With JavaScript, it appears when "Custom Filter" is chosen. The people using it are happy with either.
@@ -291,31 +298,26 @@ This is the most important behaviour, and the reason for the rule below.
 - **Every journal page opts out of Turbo's prefetching and cache** (in `journal_page`). Prefetching would ask Dreamwidth on a hover. The cache would show a snapshot on coming back, then swap in the fresh page: on Write, what was typed appearing and vanishing; elsewhere, Dreamwidth's old answer changing to its new one. The people using it would rather wait a moment than have content change under them.
 - Without JavaScript, the form works as before, just without drafts.
 
-### Private-only mode, until Dreamwidth's fixes are deployed
+### Private-only mode (removed 2026-12-12)
 
-Dreamwidth has merged fixes for reading access-locked entries (#3687), tags on edit (#3691), and edits resetting settings they didn't mention (#3693). They aren't deployed yet. Rather than build workarounds for bugs that are about to go away, we build for the fixed API and start with a **private-only mode**, which is one switch (a constant such as `Journal::PRIVATE_ONLY`). While it's on:
+At launch, Dreamwidth's API couldn't read access-locked entries, and editing reset settings it wasn't sent. So the journal listed and posted private entries only, behind a `Journal::PRIVATE_ONLY` switch, with no Edit page. By 2026-12-12, Dreamwidth's live API spec described the fixed editing (#3693, which was merged after #3687 and #3691), so the switch is gone.
 
-- **Entries lists private entries only** (`security=private`), with the normal "Older entries" / "Newer entries" paging. Private entries are the one kind that both reads and lists correctly today, and a single filter pages properly.
-- **Write always posts as private.** "Show this entry to" shows just "Private (Just You)", with a short note that more options are coming. "Post to" is a dropdown with only the connected journal in it (not sent with the form), with a note that communities will come later, so it's clear where they'll be. Subject, text, tags, icon and date all work today when creating.
-- **Edit sends only `subject` and `text`.** It doesn't touch any other field. Until #3693 is live, though, Dreamwidth's old edit code resets some settings whatever we send: it removes an entry's tags, puts comment settings and age restriction back to the journal default, and unticks "Don't show on Reading pages". **So in this mode, only edit private test entries.** The Edit page says so.
+**Still to check with a real key before relying on it** (only the public spec and Dreamwidth's source were checked):
 
-**Turning it off.** When this prints "…Fields left out of the request keep their current values.", all three fixes are live:
-
-```sh
-curl -s https://www.dreamwidth.org/api/v1/spec | jq -r '.paths["/journals/{username}/entries/{entry_id}"].post.description'
-```
-
-Then check it with a real key (read an access-locked entry; edit a test entry's tags), and turn the switch off. Entries then lists everything; Write offers public, access-locked and private, plus communities; Edit sends all its fields. Custom filters follow once #3688 is fixed.
+1. Entries lists access-locked and custom-filtered entries.
+2. Editing a test entry's tags saves them, and clearing them removes them.
+3. Editing only the text of a custom-filtered test entry keeps its filters, date, mood and comment settings.
 
 ### Editing mustn't quietly change what isn't shown
 
 The form shows only some of an entry's settings. Editing must never reset the rest: mood, comment settings, age restriction, backdating, custom access filters and so on.
 
-Phase 0 found that Dreamwidth's edit endpoint reset several of these (see "Phase 0 findings"). That's fixed by #3693: **fields left out of an edit keep their current values.** So once it's live:
+Phase 0 found that Dreamwidth's edit endpoint reset several of these (see "Phase 0 findings"). That's fixed by #3693, now live: **fields left out of an edit keep their current values.** So:
 
-- **The client sends only what the form shows:** `subject`, `text`, `tags`, `icon`, `datetime`, and `security`. Nothing else, so everything else is kept.
+- **The client sends only what the form shows:** `subject`, `text`, `tags`, `icon`, `security`, and `datetime` if it was changed. Nothing else, so everything else is kept. What was emptied is sent as empty, since leaving it out would keep it.
 - **Custom-filtered entries leave `security` out** until Dreamwidth accepts `"custom"` (#3688). That keeps their filters as they are. Their Edit page shows the filters as text ("Shown to: Close friends, Family") with a note that changing them here isn't possible yet. Once #3688 is fixed, the filters become checkboxes like on Write, and Edit sends them.
-- **The date can be changed** on Edit, as #3693 makes the edit endpoint honour `datetime`.
+- **The date can be changed** on Edit. It's the journal's own time, shown as Dreamwidth has it and never converted. Unchanged, it isn't sent.
+- **An entry that comes back without its raw text can't be edited**: saving would overwrite it. Nor can other people's entries in a community you run, which Dreamwidth's API refuses.
 - Edit loads the entry's **raw source text** (`body_raw` and `subject_raw`, which Dreamwidth includes when the key can edit the entry), not the rendered `body`. Otherwise a single save would convert someone's markup or formatting. (`full=1` is in the spec but does nothing.)
 
 ### Entry text is never rendered as HTML here
@@ -361,8 +363,8 @@ This is the whole reason the feature exists, so it gets more attention than usua
   - tag suggestions: one character opens the tags starting with it (only those), choosing one adds it with ", ", and tags already in the field aren't offered
   - a tag over 40 characters posts nothing and keeps the form
   - posting to a community adds it to that connection's remembered communities
-  - private-only mode: Entries asks for private entries and pages through them; Write offers only Private; Edit sends only `subject` and `text`
-  - with the mode off: edit sends exactly `subject`, `text`, `tags`, `icon`, `datetime` and `security`, and leaves `security` out for a custom-filtered entry
+  - communities: the button and the security names follow "Post to"; a refusal doesn't count against the key; a name typed but not chosen posts nothing
+  - edit sends exactly `subject`, `text`, `tags`, `icon` and `security`, plus a changed `datetime`, and leaves `security` out for a custom-filtered entry
   - a key that starts being rejected sets `failed_at`, and every page for that journal says so
   - a failed post that keeps the text
   - a timeout message
@@ -386,17 +388,17 @@ This is the whole reason the feature exists, so it gets more attention than usua
 
 Ship it. This is already useful for checking things look and read right with real themes and real assistive technology.
 
-**Phase 2: writing and editing.** `create_entry` and `update_entry`; the Write and Edit pages as laid out above (icon chooser, date and time, and, once the mode is off, post to with remembered communities and the full "Show this entry to"); the entry page after posting or saving; drafts; tag suggestions; keeping the text when a post fails; and rate limits. Built in private-only mode, and tested on private test entries.
+**Phase 2: writing. Done 2026-10-08** (editing moved to Phase 3)**.** `create_entry` and `update_entry`; the Write and Edit pages as laid out above (icon chooser, date and time, and, once the mode is off, post to with remembered communities and the full "Show this entry to"); the entry page after posting or saving; drafts; tag suggestions; keeping the text when a post fails; and rate limits. Built in private-only mode, and tested on private test entries.
 
-**Phase 3: everything, once Dreamwidth deploys its fixes.** Turn private-only mode off (see "Private-only mode"). This should be small: the pages are already built for the fixed API.
+**Phase 3: everything, now Dreamwidth's fixes are live. Built 2026-12-12.** Private-only mode removed, the Edit page, every security level but custom, communities, and the real default icon. Still needs the real-key checks in "Private-only mode".
 
-**Phase 4: custom filters, once #3688 is fixed.** The custom filter checkboxes on Write and Edit. **The people this is for can't start using it until then**, since almost all their entries use custom filters.
+**Phase 4: custom filters, once #3688 is fixed** (by #3843, open). The custom filter checkboxes on Write and Edit. **The people this is for can't start using it until then**, since almost all their entries use custom filters.
 
 **Later, each with its own planning pass:**
 - **Native journal.** Entries stored in plural-profiles, posted *as* a profile or group (the same "postable" idea chat already uses), with their own privacy rules. This is where the journal gets properly plural.
 - **Import from Dreamwidth.** Uses `Dreamwidth::Client#entries` to page through everything. Probably a Solid Queue job, since it's long-running.
 - **Cross-posting.** Write natively, optionally send to Dreamwidth too.
-- **Extra Dreamwidth fields.** Icons (`/users/{u}/icons`), mood/music/location, communities and backdating, added as people ask for them.
+- **Extra Dreamwidth fields.** Icons (`/users/{u}/icons`), mood/music/location and backdating, added as people ask for them.
 
 ---
 
@@ -445,14 +447,18 @@ Dreamwidth's code is open source ([dreamwidth/dreamwidth](https://github.com/dre
 
 | Problem                                                                                                             | Status                                                                                                                                                                                                                                                                                 | Unblocks                                                             |
 | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Reading access-locked / custom entries returns 500 (`LJ::Entry::TO_JSON`)                                           | Issue [#3686](https://github.com/dreamwidth/dreamwidth/issues/3686), PR [#3687](https://github.com/dreamwidth/dreamwidth/pull/3687): **merged 2026-10-07**, not yet deployed                                                                                                           | Turning off private-only mode                                        |
-| Tags sent as a list are mangled on edit                                                                             | Issue [#3689](https://github.com/dreamwidth/dreamwidth/issues/3689), PR [#3691](https://github.com/dreamwidth/dreamwidth/pull/3691): **merged 2026-10-07**, not yet deployed                                                                                                           | Turning off private-only mode                                        |
-| Edits reset settings the request didn't include (tags, comments, age restriction, backdating, slug, custom filters) | Issue [#3690](https://github.com/dreamwidth/dreamwidth/issues/3690), fixed by [#3693](https://github.com/dreamwidth/dreamwidth/pull/3693) (zorkian's API test suite and fixes): **merged 2026-10-07**, not yet deployed. #3693 also makes edits honour `datetime` and `text` optional. | Turning off private-only mode                                        |
-| The icons list doesn't say which icon is the default                                                                | Issue [#3696](https://github.com/dreamwidth/dreamwidth/issues/3696): **open**                                                                                                                                                                                                          | Showing the default icon reliably on Write and next to journal names |
-| Custom security can't be posted (the request schemas only allow `public`/`private`/`access`)                        | Issue [#3688](https://github.com/dreamwidth/dreamwidth/issues/3688): **open**. #3693 fixed the editing half (filters are kept); posting `"custom"` is still rejected. PR once the field name (`custom_groups`) is agreed.                                                              | Phase 4: the people this is for using it                             |
+| Reading access-locked / custom entries returns 500 (`LJ::Entry::TO_JSON`)                                           | Issue [#3686](https://github.com/dreamwidth/dreamwidth/issues/3686), PR [#3687](https://github.com/dreamwidth/dreamwidth/pull/3687): **merged 2026-10-07, live by 2026-12-12**                                                                                                           | Turning off private-only mode                                        |
+| Tags sent as a list are mangled on edit                                                                             | Issue [#3689](https://github.com/dreamwidth/dreamwidth/issues/3689), PR [#3691](https://github.com/dreamwidth/dreamwidth/pull/3691): **merged 2026-10-07, live by 2026-12-12**                                                                                                           | Turning off private-only mode                                        |
+| Edits reset settings the request didn't include (tags, comments, age restriction, backdating, slug, custom filters) | Issue [#3690](https://github.com/dreamwidth/dreamwidth/issues/3690), fixed by [#3693](https://github.com/dreamwidth/dreamwidth/pull/3693) (zorkian's API test suite and fixes): **merged 2026-10-07, live by 2026-12-12**. #3693 also makes edits honour `datetime` and `text` optional. | Turning off private-only mode                                        |
+| The icons list doesn't say which icon is the default | Issue [#3696](https://github.com/dreamwidth/dreamwidth/issues/3696), PR [#3713](https://github.com/dreamwidth/dreamwidth/pull/3713): **merged 2026-11-21, live by 2026-12-12**. Each icon has a `default` field. | Showing the default icon reliably (done) |
+| Custom security can't be posted (the request schemas only allow `public`/`private`/`access`) | Issue [#3688](https://github.com/dreamwidth/dreamwidth/issues/3688): **open**. PR [#3843](https://github.com/dreamwidth/dreamwidth/pull/3843), by someone else, adds `security: "custom"` with `custom_groups` (a list of filter ids). As of 2026-12-12 its automated review had two blocking points, and it needed a maintainer's approval. | Phase 4: the people this is for using it |
 
 ---
 
+## Dreamwidth's own posting page, as of 2026-12-12
+
+Dreamwidth has removed its old posting page (#3670, merged 2026-11-23), but added a **"Simple" layout** of the new one that follows the old page's arrangement (`https://www.dreamwidth.org/entry/new?mode=simple`), with custom filters and drafts. It can be saved as your choice. We haven't tried it with forced colours or a screen reader, and keyboard access to its custom filters has an open PR (#3877).
+
 ## Open questions
 
-None at the moment.
+- Does Dreamwidth's Simple layout work for the people this is for? That decides how urgent Phase 4 is.

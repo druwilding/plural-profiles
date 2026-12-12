@@ -1,0 +1,12 @@
+- heading = "Editing an entry in #{entry_journal}"
+- journal_page heading
+
+- if @form
+  = render "journal/entries/form", heading: heading, draft_key: entry_draft_key,
+    url: journal_dw_entry_path(@connection, params[:id], community: @community)
+- else
+  = render "journal/entries/problem", problem: @problem, message: nil, form: nil
+  .card
+    .card__header
+      %h1= heading
+    %p= link_to "Back to #{@connection.username}'s entries", journal_dw_entries_path(@connection), class: "btn btn--secondary"

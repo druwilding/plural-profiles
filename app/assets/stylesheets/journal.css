@@ -195,6 +195,28 @@
   font-size: 0.9rem;
 }
 
+/* Edit, then View on Dreamwidth, with room between to tap either. */
+.journal-entry__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+}
+
+/* Manage: the communities offered in "Post to", each with a Remove button. */
+.journal-communities {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.journal-communities li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.35rem 0;
+}
+
 .journal-pagination {
   display: flex;
   flex-wrap: wrap;
@@ -340,6 +362,37 @@
   justify-self: start;
   width: auto;
   max-width: 100%;
+}
+
+/* Only shown when "Another community" is chosen. Without JavaScript it can't
+   appear then, so it's always there. */
+.journal-details__community[hidden] {
+  display: none;
+}
+
+@media (scripting: none) {
+  .journal-details__community[hidden] {
+    display: grid;
+  }
+}
+
+/* For pages without JavaScript only. */
+.journal-no-script {
+  display: none;
+}
+
+@media (scripting: none) {
+  .journal-no-script {
+    display: block;
+  }
+}
+
+/* Says what a custom-filtered entry is shown to, where its field would be, so
+   it's styled like a field's label. */
+.journal-write__label {
+  margin: 0 0 0.35rem;
+  font-size: 0.9rem;
+  color: var(--input-label);
 }
 
 /* Tag suggestions: a list under the Tags field, like the emote

@@ -106,8 +106,18 @@ class Journal::DreamwidthConnectionTest < ActiveSupport::TestCase
     assert_not connection.reload.failed?
   end
 
+  test "communities are remembered once each, in order, and can be forgotten" do
+    connection = journal_dreamwidth_connections(:one_main)
+    %w[zebras apples zebras].each { |name| connection.remember_community!(name) }
+    assert_equal %w[apples zebras], connection.reload.communities
+
+    connection.forget_community!("apples")
+    assert_equal %w[zebras], connection.reload.communities
+  end
+
   test "record_success! moves the last checked time on, but not more than once a minute" do
     connection = journal_dreamwidth_connections(:one_main)
+    connection.update!(verified_at: Time.zone.local(2026, 10, 7))
 
     travel_to Time.zone.local(2026, 10, 8, 18, 0) do
       connection.record_success!

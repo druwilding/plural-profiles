@@ -56,6 +56,16 @@ module Journal
       api_key&.last(4)
     end
 
+    # Dreamwidth can't say which communities someone may post to, so the Write
+    # page offers the ones they've posted to before. Takes a normalised name.
+    def remember_community!(name)
+      update!(communities: (communities + [ name ]).sort) unless communities.include?(name)
+    end
+
+    def forget_community!(name)
+      update!(communities: communities - [ name ])
+    end
+
     def failed?
       failed_at.present?
     end

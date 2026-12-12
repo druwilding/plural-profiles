@@ -1,0 +1,125 @@
+-# Locals:
+-#   url, draft_key
+-#   heading — the page's h1
+-#
+-# The Write and Edit pages (@form.editing says which).
+- editing = @form.editing
+- has_problem = @problem.present? || @form.errors.any?
+- described_by = ("entry-problem" if has_problem && @problem != :key_rejected)
+- community = editing ? @community : @form.community
+- chosen_icon_url = @icons.to_h[@form.icon] || (@default_icon_url if @form.icon.blank?)
+
+-# One form in one pane, in the order Dreamwidth's posting page uses
+-# (docs/plan-journal.md, "The Write page"). It works without JavaScript; with
+-# it, the icon image follows the icon chosen.
+= form_with model: @form, scope: :entry, url: url, method: (editing ? :patch : :post),
+  class: "journal-write", data: { controller: ["journal-icon-preview journal-draft", ("journal-post-to" unless editing)].compact.join(" "),
+  "journal-draft-key-value": draft_key, "journal-draft-editing-value": editing.present?,
+  "journal-draft-failed-value": !request.get?,
+  "journal-post-to-journal-value": (@connection.username unless editing) } do |form|
+  = form.hidden_field :datetime_original
+  - if editing
+    = form.hidden_field :shown_to
+
+  -# Above the pane, like flash messages: what went wrong posting, and the
+  -# offer of a draft from before (shown by journal_draft_controller.js).
+  = render "journal/entries/problem", problem: @problem, message: @problem_message, form: @form
+  .flash.flash--notice.journal-draft-offer{hidden: true, data: { "journal-draft-target": "offer" }}
+    %p
+      You have an unsent draft from
+      = succeed "." do
+        %span{data: { "journal-draft-target": "offerTime" }}
+    .journal-actions
+      %button.btn{type: "button", data: { action: "journal-draft#restore" }} Restore it
+      %button.btn.btn--secondary{type: "button", data: { action: "journal-draft#discard" }} Discard it
+
+  .card
+    .card__header
+      %h1= heading
+
+    .journal-details
+      .journal-details__icon{data: { "journal-icon-preview-target": "box" }}
+        %img.journal-details__icon-image{src: chosen_icon_url, alt: "", width: 100, height: 100,
+          hidden: chosen_icon_url.blank?, data: { "journal-icon-preview-target": "image",
+          action: "load->journal-icon-preview#loaded error->journal-icon-preview#loaded" }}
+        .journal-details__spinner{hidden: true, data: { "journal-icon-preview-target": "spinner" }}
+
+      .journal-details__fields
+        .journal-details__row
+          %span.journal-details__label= editing ? "Poster" : "Post as"
+          %span= dreamwidth_journal_link(@connection.username)
+        - unless editing
+          .journal-details__row
+            = form.label :post_to, "Post to", class: "journal-details__label"
+            = form.select :post_to, journal_post_to_options(@connection, @form.post_to), {},
+              aria: { describedby: ("entry-problem" if @form.errors[:base].any?) },
+              data: { "journal-post-to-target": "select", action: "journal-post-to#update" }
+          -# Shown when "Another community" is chosen. Without JavaScript it
+          -# always shows (journal.css), and the server checks the two agree.
+          .journal-details__row.journal-details__community{hidden: @form.post_to != Journal::EntryForm::OTHER_COMMUNITY,
+            data: { "journal-post-to-target": "other" }}
+            = form.label :other_community, "Community", class: "journal-details__label"
+            = form.text_field :other_community, autocomplete: "off", autocapitalize: "none", spellcheck: false,
+              aria: { describedby: ("entry-problem" if @form.errors[:other_community].any?) },
+              data: { "1p-ignore": "true", "journal-post-to-target": "name", action: "input->journal-post-to#update" }
+        -# A date that isn't real is explained in the problem notice, so the
+        -# date group points at it, as the text and tags fields do.
+        %fieldset.journal-details__row.journal-details__date{aria: { describedby: ("entry-problem" if @form.errors[:datetime].any?) }}
+          %legend.journal-details__label Date
+          = render "shared/datetime_picker", form: form, field: :datetime, value: @form.datetime_value
+        .journal-details__row
+          = form.label :icon, "Icon", class: "journal-details__label"
+          = form.select :icon, journal_icon_options(@icons, @default_icon_url, @form.icon), {},
+            data: { "journal-icon-preview-target": "select", action: "journal-icon-preview#update" }
+
+    .form-group
+      = form.label :subject, "Subject"
+      = form.text_field :subject, maxlength: 255, autocomplete: "off", data: { "1p-ignore": "true" }
+    .form-group
+      = form.label :body, "Entry text"
+      = form.text_area :body, rows: 25, required: true, class: "journal-write__text",
+        aria: { describedby: ["entry-text-hint", described_by].compact.join(" ") }
+      %p.form-hint#entry-text-hint
+        - if editing
+          This is the text as it was typed, with any HTML tags. How Dreamwidth formats it won't change.
+        - else
+          HTML tags work here, and a blank line starts a new paragraph, as on Dreamwidth.
+      -# "Autosaved draft at 20:22", only seen; the announcement after Ctrl+S is
+      -# separate, so autosaving doesn't keep interrupting a screen reader.
+      %p.form-hint.journal-draft-status{data: { "journal-draft-target": "status" }}
+      %p.visually-hidden{aria: { live: "polite" }, data: { "journal-draft-target": "announce" }}
+
+    .form-group
+      = form.label :tags, "Tags"
+      -# The journal's tags come with the page, so suggestions appear as soon
+      -# as something's typed (journal_tags_controller.js).
+      .journal-tags{data: { controller: "journal-tags" }}
+        = form.text_field :tags, autocomplete: "off", spellcheck: false,
+          aria: { describedby: ["tags-hint", described_by].compact.join(" ") },
+          data: { "1p-ignore": "true", "journal-tags-target": "field" }
+        = journal_tags_json_tag(@tags)
+      %p.form-hint#tags-hint
+        Separate tags with commas. Each tag can be up to #{Journal::EntryForm::MAX_TAG_LENGTH} characters.
+
+    -# An entry with custom filters has no field here: it isn't sent, so
+    -# Dreamwidth keeps them.
+    .form-group
+      - if @form.keeps_security?
+        %p.journal-write__label Show this entry to
+        %p= @form.shown_to.present? ? "Custom Filter: #{@form.shown_to}" : "Custom Filter"
+        %p.form-hint
+          Saving keeps this entry's filters as they are. Changing them here will
+          come once Dreamwidth has updated their API.
+      - else
+        = form.label :security, "Show this entry to"
+        = form.select :security, journal_security_options(@form.security, community: community), {},
+          aria: { describedby: "security-hint" }, data: { "journal-post-to-target": "security" }
+        -# With JavaScript, the options' own names follow "Post to" instead.
+        - unless editing
+          %p.form-hint.journal-no-script
+            In a community, “Access List” means its members, and “Private” means its administrators.
+        %p.form-hint#security-hint
+          Custom filters will come once Dreamwidth has updated their API.
+    .form-group.journal-actions
+      = form.submit editing ? "Save" : "Post to: #{community || @connection.username}", data: { "journal-post-to-target": "submit" }
+      = link_to "Back to #{@connection.username}'s entries", journal_dw_entries_path(@connection), class: "btn btn--secondary"

@@ -11,9 +11,7 @@ class Journal::EntriesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "the header shows the journal's icon, its name, and a link to it on Dreamwidth" do
-    FakeDreamwidthClient.journals["example_journal"][:entries] = [
-      dreamwidth_entry(id: 1, icon_keyword: "(default)", icon_url: "https://v2.dreamwidth.org/7/1")
-    ]
+    FakeDreamwidthClient.journals["example_journal"][:icons] = [ dreamwidth_icon(id: 7, keywords: "me", default: true) ]
 
     get journal_dw_entries_path(@connection)
 
@@ -45,11 +43,24 @@ class Journal::EntriesControllerTest < ActionDispatch::IntegrationTest
     assert_select "a[href='https://example.dreamwidth.org/1.html']", /View on Dreamwidth\s*\(Older one\)/
   end
 
-  test "in private-only mode, asks Dreamwidth for private entries only" do
+  test "lists entries of every security, saying which each is" do
+    FakeDreamwidthClient.journals["example_journal"][:entries] = %w[public access private custom].each_with_index.map do |security, index|
+      dreamwidth_entry(id: index + 1, security: security, datetime: "2026-10-0#{index + 1} 09:00:00")
+    end
+
     get journal_dw_entries_path(@connection)
 
-    _method, _username, args = FakeDreamwidthClient.calls.find { |method, _username, _args| method == :entries }
-    assert_equal "private", args[:security]
+    assert_equal [ "Custom Filter", "Private (Just You)", "Access List", "Everyone (Public)" ],
+      css_select(".journal-entry__meta span:last-child").map(&:text)
+  end
+
+  test "each entry has an Edit link, naming the entry for screen readers" do
+    FakeDreamwidthClient.journals["example_journal"][:entries] = [ dreamwidth_entry(id: 1, subject: "Monday thoughts") ]
+
+    get journal_dw_entries_path(@connection)
+
+    link = css_select("a[href='#{journal_dw_edit_entry_path(@connection, 1)}']").first
+    assert_equal "Edit Monday thoughts", link.text.squish
   end
 
   test "pages through with older and newer links" do

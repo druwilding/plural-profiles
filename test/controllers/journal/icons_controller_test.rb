@@ -12,10 +12,9 @@ class Journal::IconsControllerTest < ActionDispatch::IntegrationTest
     css_select("turbo-frame##{ActionView::RecordIdentifier.dom_id(@connection, :icon)} img").first&.[]("src")
   end
 
-  test "the default icon, from the newest entry posted with it" do
+  test "the default icon, wherever it is in the list" do
     FakeDreamwidthClient.add_journal("example_journal", api_key: "fakeKeyOneMain0001",
-      icons: [ dreamwidth_icon(id: 8, keywords: "bass") ],
-      entries: [ dreamwidth_entry(id: 1, icon_keyword: "(default)", icon_url: "https://v2.dreamwidth.org/7/1") ])
+      icons: [ dreamwidth_icon(id: 8, keywords: "bass"), dreamwidth_icon(id: 7, keywords: "me", default: true) ])
 
     get journal_dw_icon_path(@connection)
 
@@ -23,7 +22,7 @@ class Journal::IconsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "https://v2.dreamwidth.org/7/1", icon_src
   end
 
-  test "the first icon when no entry shows the default" do
+  test "the first icon when none is the default" do
     FakeDreamwidthClient.add_journal("example_journal", api_key: "fakeKeyOneMain0001",
       icons: [ dreamwidth_icon(id: 8, keywords: "bass"), dreamwidth_icon(id: 9, keywords: "apple") ])
 

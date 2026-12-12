@@ -61,11 +61,89 @@ class Journal::EntryFormTest < ActiveSupport::TestCase
     assert_includes entry.errors.full_messages, "Date isn't a real date"
   end
 
-  test "in private-only mode, only private is allowed" do
-    skip "private-only mode is off" unless Journal::PRIVATE_ONLY
+  test "starts at private, and takes each level but not custom, which Dreamwidth refuses" do
+    assert_equal "private", Journal::EntryForm.new.security
+    %w[public access private].each { |security| assert form(security: security).valid?, security }
+    [ "custom", "", "friends" ].each { |security| assert_not form(security: security).valid?, security }
+  end
 
-    assert_not form(security: "public").valid?
-    assert form(security: "private").valid?
+  def community_form(**attrs)
+    form(journal: "example_journal", **attrs)
+  end
+
+  test "with no community, it posts to the journal itself" do
+    assert_nil community_form.community
+  end
+
+  test "a remembered community, or one typed, normalised as Dreamwidth stores it" do
+    assert_equal "a_community", community_form(post_to: "a_community").community
+    assert_equal "a_community", community_form(post_to: "+", other_community: " A-Community ").community
+  end
+
+  test "typing the journal's own name just means the journal" do
+    entry = community_form(post_to: "+", other_community: "Example-Journal")
+    assert entry.valid?
+    assert_nil entry.community
+  end
+
+  test "a community typed but not chosen is refused rather than guessed at" do
+    entry = community_form(other_community: "a_community")
+
+    assert_not entry.valid?
+    assert_match(/“Post to” is set to example_journal/, entry.errors.full_messages.first)
+  end
+
+  test "Another community needs a name, and a possible one" do
+    assert_not community_form(post_to: "+").valid?
+    assert_not community_form(post_to: "+", other_community: "not a name!").valid?
+  end
+
+  def dreamwidth_entry(**attrs)
+    Dreamwidth::Entry.new(**{ id: 1, url: "", subject: "Hi", body: "Text", datetime: "2026-03-29 02:30:45", security: "access",
+      tags: [ "one", "two" ], icon_keyword: "bass", icon_url: nil, filter_ids: [] }, **attrs)
+  end
+
+  def edit_form(**attrs)
+    Journal::EntryForm.for_entry(dreamwidth_entry(**attrs), journal: "example_journal")
+  end
+
+  test "editing starts from the entry, and saving it unchanged leaves its date out" do
+    entry = edit_form
+
+    assert entry.valid?
+    assert_equal({ subject: "Hi", text: "Text", tags: [ "one", "two" ], icon: "bass", security: "access" }, entry.to_api)
+  end
+
+  test "editing sends what was emptied as empty, so Dreamwidth doesn't keep it" do
+    entry = edit_form
+    entry.assign_attributes(subject: "", tags: "", icon: "")
+
+    assert_equal({ subject: "", text: "Text", tags: [], icon: "", security: "access" }, entry.to_api)
+  end
+
+  test "editing a custom-filtered entry never sends its security, so the filters are kept" do
+    entry = edit_form(security: "custom", filter_ids: [ 1 ])
+
+    assert entry.valid?
+    assert entry.keeps_security?
+    assert_not entry.to_api.key?(:security)
+  end
+
+  test "editing sends a date that was changed" do
+    entry = edit_form
+    entry.datetime = "2026-03-28T02:30"
+
+    assert_equal "2026-03-28 02:30", entry.to_api[:datetime]
+  end
+
+  test "an entry's time that the clocks skip in the person's own zone is shown as it is" do
+    Time.use_zone("Copenhagen") do
+      assert_equal "02:30", edit_form.datetime_value.strftime("%H:%M")
+    end
+  end
+
+  test "line breaks are sent the way Dreamwidth stores them" do
+    assert_equal "one\n\ntwo", form(body: "one\r\n\r\ntwo").to_api[:text]
   end
 
   test "the icon keyword is sent when one is chosen" do
