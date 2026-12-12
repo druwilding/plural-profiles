@@ -179,22 +179,59 @@ class Dreamwidth::ClientTest < ActiveSupport::TestCase
     assert_equal "https://example-journal.dreamwidth.org/29927.html", posted.url
   end
 
+  test "update_entry posts only what it's given, to the entry" do
+    transport = FakeTransport.new(body: { "success" => 1, "entry_id" => 29492, "url" => "https://example-journal.dreamwidth.org/29492.html" }.to_json)
+
+    client(transport).update_entry(29492, { subject: "", tags: [] })
+
+    assert_equal Net::HTTP::Post, transport.last_request.class
+    assert_equal "/api/v1/journals/example_journal/entries/29492", transport.last_uri.path
+    assert_equal({ "subject" => "", "tags" => [] }, JSON.parse(transport.last_request.body))
+  end
+
+  test "a community's entries are read, posted and edited at its own address" do
+    transport = FakeTransport.new(body: ENTRY_JSON.to_json)
+
+    client(transport).entry(5, journal: "a_community")
+    client(transport).create_entry({ text: "Hi" }, journal: "a_community")
+    client(transport).update_entry(5, { text: "Hi" }, journal: "a_community")
+
+    assert_equal [ "/api/v1/journals/a_community/entries/5", "/api/v1/journals/a_community/entries", "/api/v1/journals/a_community/entries/5" ],
+      transport.requests.map { |uri, _request| uri.path }
+  end
+
+  test "a custom-filtered entry has its filters' ids; others have none" do
+    custom = ENTRY_JSON.merge("security" => "custom", "custom_groups" => [ 1, 3 ])
+
+    assert_equal [ 1, 3 ], client(FakeTransport.new(body: custom.to_json)).entry(1).filter_ids
+    assert_equal [], client(FakeTransport.new(body: ENTRY_JSON.to_json)).entry(1).filter_ids
+  end
+
+  test "reasons that come as a list are put together" do
+    body = { "success" => 0, "error" => [ "Can't use custom security." ] }.to_json
+    error = assert_raises(Dreamwidth::Client::Invalid) do
+      client(FakeTransport.new(status: 400, body: body)).create_entry({ text: "Hi" })
+    end
+
+    assert_equal "Can't use custom security.", error.message
+  end
+
   test "a moderated post has a message instead of an entry" do
     transport = FakeTransport.new(body: { "success" => 1, "message" => "Awaiting approval" }.to_json)
-    posted = client(transport).create_entry(text: "Hello")
+    posted = client(transport).create_entry({ text: "Hello" })
 
     assert_nil posted.id
     assert_equal "Awaiting approval", posted.message
   end
 
   test "icons are the user's, with their keywords" do
-    body = [ { "picid" => 8, "keywords" => [ "bass", "music" ], "url" => "https://v2.dreamwidth.org/8/1", "comment" => "", "username" => "example_journal" } ]
+    body = [ { "picid" => 8, "keywords" => [ "bass", "music" ], "url" => "https://v2.dreamwidth.org/8/1", "comment" => "", "username" => "example_journal", "default" => true } ]
     transport = FakeTransport.new(body: body.to_json)
 
     icons = client(transport).icons
 
     assert_equal "/api/v1/users/example_journal/icons", transport.last_uri.path
-    assert_equal [ Dreamwidth::Icon.new(id: 8, keywords: [ "bass", "music" ], url: "https://v2.dreamwidth.org/8/1", comment: "") ], icons
+    assert_equal [ Dreamwidth::Icon.new(id: 8, keywords: [ "bass", "music" ], url: "https://v2.dreamwidth.org/8/1", comment: "", default: true) ], icons
   end
 
   test "tags are the journal's tag names" do
@@ -210,14 +247,14 @@ class Dreamwidth::ClientTest < ActiveSupport::TestCase
 
   test "no answer in time is TimedOut: it may have happened" do
     error = assert_raises(Dreamwidth::Client::TimedOut) do
-      client(FakeTransport.new(raises: Net::ReadTimeout.new)).create_entry(text: "Hello")
+      client(FakeTransport.new(raises: Net::ReadTimeout.new)).create_entry({ text: "Hello" })
     end
     assert_kind_of Dreamwidth::Client::Unavailable, error
   end
 
   test "failing to connect is Unavailable but not TimedOut: nothing happened" do
     error = assert_raises(Dreamwidth::Client::Unavailable) do
-      client(FakeTransport.new(raises: Net::OpenTimeout.new)).create_entry(text: "Hello")
+      client(FakeTransport.new(raises: Net::OpenTimeout.new)).create_entry({ text: "Hello" })
     end
     assert_not_kind_of Dreamwidth::Client::TimedOut, error
   end
@@ -225,7 +262,7 @@ class Dreamwidth::ClientTest < ActiveSupport::TestCase
   test "a connection refused or unreachable is Unavailable but not TimedOut: nothing was sent" do
     [ Errno::ECONNREFUSED, Errno::EHOSTUNREACH, Errno::ENETUNREACH, SocketError ].each do |failure|
       error = assert_raises(Dreamwidth::Client::Unavailable) do
-        client(FakeTransport.new(raises: failure.new)).create_entry(text: "Hello")
+        client(FakeTransport.new(raises: failure.new)).create_entry({ text: "Hello" })
       end
       assert_not_kind_of Dreamwidth::Client::TimedOut, error, failure.name
     end
@@ -234,7 +271,7 @@ class Dreamwidth::ClientTest < ActiveSupport::TestCase
   test "a connection reset, broken pipe or SSL error is TimedOut: the post may have got through" do
     [ Errno::ECONNRESET, Errno::EPIPE, Errno::ETIMEDOUT, OpenSSL::SSL::SSLError ].each do |failure|
       assert_raises(Dreamwidth::Client::TimedOut, failure.name) do
-        client(FakeTransport.new(raises: failure.new)).create_entry(text: "Hello")
+        client(FakeTransport.new(raises: failure.new)).create_entry({ text: "Hello" })
       end
     end
   end

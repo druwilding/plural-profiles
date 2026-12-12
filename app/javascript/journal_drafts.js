@@ -1,9 +1,10 @@
 // Unposted journal entries, kept in this browser's localStorage and never
 // sent to our server (docs/plan-journal.md, "Drafts, saved in the browser").
 //
-// A key is "journal-draft:<user id>:new" (the form's draft key value holds
-// the part after "journal-draft:"): one draft per account, whichever journal
-// it was started in. One account never sees another's drafts in a shared
+// A key is "journal-draft:<user id>:new" for writing, one per account,
+// whichever journal it was started in, or "journal-draft:<user id>:<journal>:
+// <entry id>" for editing an entry. (The form's draft key value holds the part
+// after "journal-draft:".) One account never sees another's drafts in a shared
 // browser, and signing out can clear just that account's.
 //
 // A draft is { savedAt, dateChanged, fields: { name: value } }. Storage can be

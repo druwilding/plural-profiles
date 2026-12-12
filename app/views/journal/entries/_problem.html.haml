@@ -1,7 +1,7 @@
 -# Locals:
 -#   problem — a symbol from EntriesController
 -#   message — Dreamwidth's own words, for :invalid
--#   form    — the entry form, if this is the Write page (its own errors are listed too)
+-#   form    — the entry form, if this is Write or Edit (its own errors are listed too)
 -#
 -# Shown above the pane, and the fields point at it with aria-describedby.
 - if problem == :key_rejected
@@ -10,32 +10,71 @@
   .flash.flash--alert.journal-notice#entry-problem{tabindex: "-1"}
     - case problem
     - when :invalid
-      %p Dreamwidth didn't post it, and said: “#{message}”
+      %p Dreamwidth didn't #{form.editing ? "save" : "post"} it, and said: “#{message}”
       %p Your writing is still here.
     - when :timed_out
-      %p
-        Dreamwidth didn't answer in time, so it isn't clear whether your entry was
-        posted. Your writing is still here.
-      %p
-        Before posting again,
-        = link_to journal_dw_entries_path(@connection), target: "_blank", rel: "noopener" do
-          check #{@connection.username}'s entries (opens in a new tab)
-        so it isn't posted twice.
+      - if form.nil?
+        %p Couldn't reach Dreamwidth just now. Try again in a few minutes.
+      - elsif form.editing
+        %p
+          Dreamwidth didn't answer in time, so it isn't clear whether your changes
+          were saved. They're still here, and it's safe to save them again.
+      - else
+        %p
+          Dreamwidth didn't answer in time, so it isn't clear whether your entry was
+          posted. Your writing is still here.
+        %p
+          Before posting again,
+          - if form.community
+            = dreamwidth_link_to(dreamwidth_journal_url(form.community)) { "check #{form.community}" }
+          - else
+            = link_to journal_dw_entries_path(@connection), target: "_blank", rel: "noopener" do
+              check #{@connection.username}'s entries (opens in a new tab)
+          so it isn't posted twice.
     - when :unavailable
-      %p
-        Couldn't reach Dreamwidth just now, so nothing was posted. Your writing is
-        still here: try again in a few minutes.
+      - if form.nil?
+        %p Couldn't reach Dreamwidth just now. Try again in a few minutes.
+      - else
+        %p
+          Couldn't reach Dreamwidth just now, so nothing was #{form.editing ? "saved" : "posted"}.
+          Your writing is still here: try again in a few minutes.
     - when :rate_limited
       %p
-        That's a lot of posts in a minute, so this one wasn't sent. Your writing
-        is still here: wait a moment, then try again.
+        That's a lot of #{form.editing ? "saves" : "posts"} in a minute, so this one wasn't sent.
+        Your writing is still here: wait a moment, then try again.
     - when :journal_gone
       %p
         Dreamwidth doesn't have a journal called
         %strong= @connection.username
         any more.
     - when :entry_gone
-      %p Dreamwidth doesn't have that entry. It may have been deleted.
+      %p
+        Dreamwidth doesn't have that entry. It may have been deleted.
+        - if form
+          Your writing is still here, so you can copy it somewhere else.
+    - when :not_editable
+      %p
+        Dreamwidth doesn't let #{@connection.username} edit that entry here.
+        - if form
+          Your writing is still here, so you can copy it somewhere else.
+    - when :community_refused
+      %p
+        Dreamwidth doesn't let #{@connection.username} post in
+        = succeed "." do
+          %strong= @community
+        Your writing is still here: you might need to join the community on Dreamwidth first.
+    - when :community_gone
+      %p
+        Dreamwidth doesn't have a community called
+        = succeed "." do
+          %strong= @community
+        - if form
+          Your writing is still here: check the name, then try again.
+    - when :community_hidden
+      %p
+        Dreamwidth doesn't show #{@connection.username} that entry in
+        = succeed "." do
+          %strong= @community
     - if form
       - form.errors.full_messages.each do |error_message|
         %p= error_message

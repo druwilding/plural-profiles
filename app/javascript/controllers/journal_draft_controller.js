@@ -1,7 +1,7 @@
 import { Controller } from "@hotwired/stimulus"
 import { loadDraft, saveDraft, clearDraft } from "journal_drafts"
 
-// Keeps the Write form as a draft in this browser while someone writes
+// Keeps the Write or Edit form as a draft in this browser while someone writes
 // (docs/plan-journal.md, "Drafts, saved in the browser"):
 //
 //  - Saves the whole form a couple of seconds after typing stops, straight
@@ -11,7 +11,12 @@ import { loadDraft, saveDraft, clearDraft } from "journal_drafts"
 //  - Coming back with a draft offers to restore or discard it, rather than
 //    restoring it over the page unasked. Until one is chosen, nothing is
 //    saved, so the draft can't be overwritten by accident.
-//  - Posting clears it (journal_draft_clear_controller, on the next page).
+//  - Posting or saving clears it (journal_draft_clear_controller, on the next
+//    page).
+//
+// Write starts empty, so anything written is worth keeping. Edit starts with
+// the entry as it is on Dreamwidth, so there it's only worth keeping once
+// something has been changed.
 //
 // The date fields start at "now", so a draft's date is only restored if it
 // had been changed; otherwise the restored entry is dated when it's posted.
@@ -19,6 +24,15 @@ import { loadDraft, saveDraft, clearDraft } from "journal_drafts"
 const SAVE_DELAY = 2000
 const WRITING_FIELDS = [ "entry[subject]", "entry[body]", "entry[tags]" ]
 const DATE_FIELD = /\[datetime_parts\]/
+
+// What the page gave a field to start with, whatever it holds now. (A browser
+// can fill in typed text again after a reload, so the value when we connect
+// isn't a safe guide.)
+function startingValue(field) {
+  if (field.tagName !== "SELECT") return field.defaultValue
+  const options = [ ...field.options ]
+  return (options.find(option => option.defaultSelected) || options[0])?.value
+}
 
 // Seconds for the autosave line, so it's clear it keeps updating; not for
 // the restore offer, where they'd only be clutter.
@@ -30,7 +44,8 @@ function formatTime(date, { seconds = false } = {}) {
 
 export default class extends Controller {
   static targets = [ "offer", "offerTime", "status", "announce" ]
-  static values = { key: String }
+  // failed: this page came back from a post or save that didn't work.
+  static values = { key: String, editing: Boolean, failed: Boolean }
 
   connect() {
     this.initialDate = JSON.stringify(this.dateValues())
@@ -43,7 +58,7 @@ export default class extends Controller {
     // Offered only on a fresh form: one that came back from a failed post
     // already has the writing in it.
     const draft = loadDraft(this.keyValue)
-    if (draft && !this.hasWriting()) {
+    if (draft && !(this.editingValue ? this.failedValue : this.hasWriting())) {
       this.pendingDraft = draft
       this.offerTimeTarget.textContent = formatTime(new Date(draft.savedAt))
       this.offerTarget.hidden = false
@@ -159,7 +174,7 @@ export default class extends Controller {
   save() {
     if (this.pendingDraft) return
 
-    if (!this.hasWriting()) {
+    if (!this.worthKeeping()) {
       clearDraft(this.keyValue)
       this.statusTarget.textContent = ""
       return
@@ -180,17 +195,25 @@ export default class extends Controller {
 
   // Everything someone can change, by name: not the hidden fields or the
   // buttons.
+  fields() {
+    return [ ...this.element.elements ]
+      .filter(field => field.name && ![ "hidden", "submit", "button" ].includes(field.type))
+  }
+
   fieldValues() {
-    const values = {}
-    for (const field of this.element.elements) {
-      if (!field.name || [ "hidden", "submit", "button" ].includes(field.type)) continue
-      values[field.name] = field.value
-    }
+    const values = Object.fromEntries(this.fields().map(field => [ field.name, field.value ]))
     return { ...values, ...this.carried }
   }
 
   dateValues() {
     return Object.entries(this.fieldValues()).filter(([ name ]) => DATE_FIELD.test(name))
+  }
+
+  // A failed save came back with the changes already in the page, so there it's
+  // always worth keeping.
+  worthKeeping() {
+    if (!this.editingValue) return this.hasWriting()
+    return this.failedValue || this.fields().some(field => field.value !== startingValue(field))
   }
 
   hasWriting() {

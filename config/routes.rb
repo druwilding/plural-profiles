@@ -73,8 +73,13 @@ Rails.application.routes.draw do
       get "/", to: "entries#index", as: :entries
       post "/", to: "entries#create"
       get "entries/new", to: "entries#new", as: :new_entry
+      # An entry in a community has ?community=its_name: the key and the
+      # person are still this journal's.
       get "entries/:id", to: "entries#show", as: :entry, constraints: { id: /\d+/ }
+      patch "entries/:id", to: "entries#update", constraints: { id: /\d+/ }
+      get "entries/:id/edit", to: "entries#edit", as: :edit_entry, constraints: { id: /\d+/ }
       resource :connection, only: %i[show update destroy]
+      resources :communities, only: :destroy, param: :name, constraints: { name: /[a-z0-9_]+/ }
       resource :icon, only: :show
     end
   end

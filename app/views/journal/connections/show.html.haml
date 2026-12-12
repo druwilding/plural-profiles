@@ -42,6 +42,21 @@
     .form-group
       = form.submit "Save the new key"
 
+- if @connection.communities.any?
+  .card
+    .card__header
+      %h2 Communities
+    %p
+      The communities #{@connection.username} has posted to from here, offered in
+      “Post to” when writing. Removing one only takes it off that list.
+    %ul.journal-communities
+      - @connection.communities.each do |community|
+        %li
+          = dreamwidth_journal_link(community, community: true)
+          = button_to journal_dw_community_path(@connection, community), method: :delete, class: "btn btn--small btn--secondary" do
+            Remove
+            %span.visually-hidden= community
+
 .card
   .card__header
     %h2 Disconnect

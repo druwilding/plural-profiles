@@ -61,13 +61,38 @@ module JournalHelper
 
   # The Icon dropdown: "(default)" first, then every keyword. Each option
   # carries its icon's image address, for the preview to show.
+  #
+  # The one selected is always there, even if it isn't in the list (its icon
+  # was deleted, or Dreamwidth didn't send the icons): otherwise saving an
+  # edit would quietly change it to the default.
   def journal_icon_options(icons, default_icon_url, selected)
-    options = [ [ "(default)", "", { data: { url: default_icon_url } } ] ] +
+    options = [ [ Journal::EntryForm::DEFAULT_ICON, "", { data: { url: default_icon_url } } ] ] +
       icons.map { |keyword, url| [ keyword, keyword, { data: { url: url } } ] }
+    options << [ selected, selected ] if selected.present? && icons.none? { |keyword, _url| keyword == selected }
     options_for_select(options, selected)
   end
 
-  # The journal's tags for the suggestions on the Write page. json_escape
+  # The "Post to" dropdown: the journal, the communities posted to before, and
+  # a way to name another.
+  def journal_post_to_options(connection, selected)
+    options = [ [ connection.username, "" ], *connection.communities,
+                [ "Another community", Journal::EntryForm::OTHER_COMMUNITY ] ]
+    options_for_select(options, selected)
+  end
+
+  # The "Show this entry to" dropdown. Each option carries its name for a
+  # journal and for a community, where the levels mean different people, so the
+  # names can follow "Post to" (journal_post_to_controller.js).
+  def journal_security_options(selected, community:)
+    in_community = Journal::EntryForm::COMMUNITY_SECURITY_OPTIONS
+    options = Journal::EntryForm::SECURITY_OPTIONS.map do |value, label|
+      [ community ? in_community.fetch(value) : label, value,
+        { data: { journal_label: label, community_label: in_community.fetch(value) } } ]
+    end
+    options_for_select(options, selected)
+  end
+
+  # The journal's tags for the suggestions on the Write and Edit pages. json_escape
   # keeps a tag like "</script>" from ending the script early.
   def journal_tags_json_tag(tags)
     tag.script(json_escape(tags.to_json).html_safe, type: "application/json", data: { "journal-tags-target": "list" })
@@ -80,12 +105,14 @@ module JournalHelper
   end
 
   # Who can see an entry, in a sentence, as Dreamwidth says it after posting.
-  def dreamwidth_entry_visibility(security)
+  def dreamwidth_entry_visibility(security, community: false, filter_names: nil)
     case security.to_s
     when "public" then "The entry is visible to everyone."
-    when "access" then "The entry is visible to your access list."
-    when "private" then "The entry is private: only you can see it."
-    when "custom" then "The entry is visible to your custom access filters."
+    when "access" then community ? "The entry is visible to community members." : "The entry is visible to your access list."
+    when "private" then community ? "The entry is only visible to community administrators." : "The entry is private: only you can see it."
+    when "custom"
+      names = " #{filter_names.join(', ')}" if filter_names.present?
+      "The entry is visible to your custom access #{'filter'.pluralize(filter_names&.size || 2)}#{names}."
     else "The entry's security is “#{security}”."
     end
   end

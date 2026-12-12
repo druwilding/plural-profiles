@@ -32,11 +32,6 @@
     = link_to "Back to your journals", journal_root_path, class: "btn btn--secondary"
 
   - unless @problem
-    - if Journal::PRIVATE_ONLY
-      %p.form-hint
-        Showing private entries only, for now. The rest will appear here once
-        Dreamwidth has updated their API.
-
     - if @entries.empty?
       %p.muted= @offset.zero? ? "No entries yet." : "No more entries."
     - else
@@ -48,8 +43,11 @@
               %span= dreamwidth_entry_date(entry.datetime)
               ·
               %span= dreamwidth_security_label(entry.security)
-            - if entry.url.present?
-              %p.journal-entry__actions
+            %p.journal-entry__actions
+              = link_to journal_dw_edit_entry_path(@connection, entry.id) do
+                Edit
+                %span.visually-hidden= entry.subject.presence || "entry with no subject"
+              - if entry.url.present?
                 = dreamwidth_link_to entry.url do
                   View on Dreamwidth
                   %span.visually-hidden
