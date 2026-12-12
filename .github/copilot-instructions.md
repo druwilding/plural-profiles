@@ -23,7 +23,7 @@ The two share one database, one account and one session cookie (set for all subd
 
 | Layer | Technology |
 |---|---|
-| Language | Ruby 3.3.10 |
+| Language | Ruby 3.3.14 |
 | Framework | Rails 8.1.4 |
 | Database | PostgreSQL |
 | Templates | **HAML** (via `haml-rails`) — not ERB |

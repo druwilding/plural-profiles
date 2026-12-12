@@ -62,7 +62,7 @@ Served from its own subdomain (`chat.` — see [Getting started](#getting-starte
 
 ## Tech stack
 
-- **Ruby** 3.3.10
+- **Ruby** 3.3.14
 - **Rails** 8.1.3
 - **PostgreSQL** 16
 - **Puma** web server
@@ -149,10 +149,10 @@ cd plural-profiles
 # Update RVM to the latest stable version (ensures current Homebrew formula compatibility)
 rvm get stable
 
-# Install Ruby 3.3.10 and use the project gemset
+# Install Ruby 3.3.14 and use the project gemset
 # (RVM picks up .ruby-version and .ruby-gemset automatically)
-rvm install ruby-3.3.10
-rvm use ruby-3.3.10@plural-profiles --create
+rvm install ruby-3.3.14
+rvm use ruby-3.3.14@plural-profiles --create
 
 # Install dependencies
 bundle install
